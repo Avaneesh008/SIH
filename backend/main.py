@@ -16,7 +16,7 @@ if str(BASE_DIR) not in sys.path:
 if str(REPO_ROOT / "model") not in sys.path:
     sys.path.append(str(REPO_ROOT / "model"))
 
-from graph_utils import build_graph, build_known_vasps, get_nearest_vasp
+from graph_utils import build_graph, build_known_vasps, get_nearest_vasp, get_subgraph
 
 app = FastAPI(title="SIH26182 Crypto Wallet Risk Attribution API")
 
@@ -296,4 +296,42 @@ def get_score(wallet_id: str):
         "nearest_vasp_name": nearest_vasp_name,
         "attribution_confidence": confidence,
         "top_features": top_features,
-    }
+    }
+
+
+@app.get("/graph/{wallet_id}")
+def get_graph(wallet_id: str, hops: int = 2, max_nodes: int = 40):
+    global graph, known_vasps, merged_df
+
+    # Attempt lazy re-load if files were added after process start
+    if graph is None:
+        graph = build_graph()
+        if graph is not None:
+            known_vasps = build_known_vasps(graph)
+    if merged_df is None:
+        merged_df = load_dataset()
+
+    if graph is None:
+        raise HTTPException(
+            status_code=500,
+            detail="Transaction graph is not loaded.",
+        )
+
+    subgraph = get_subgraph(
+        wallet_id=wallet_id,
+        graph=graph,
+        known_vasps=known_vasps,
+        classes_df=merged_df,
+        hops=hops,
+        max_nodes=max_nodes,
+        max_fanout=6,
+    )
+
+    if subgraph is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Wallet ID '{wallet_id}' not found in transaction graph.",
+        )
+
+    return subgraph
+

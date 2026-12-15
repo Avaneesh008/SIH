@@ -1,6 +1,8 @@
 import os
+import json
 import requests
 import streamlit as st
+from pyvis.network import Network
 
 # -------------------------------------------------
 # CONFIGURATION
@@ -502,4 +504,204 @@ Target Node <code>{res_wallet}</code> ➔ Shortest BFS Graph Distance: <b>{hops_
 </div>
 </div>
 """
-            st.markdown(network_html, unsafe_allow_html=True)
+            st.markdown(network_html, unsafe_allow_html=True)
+
+            # -------------------------------------------------
+            # WALLET NEIGHBORHOOD GRAPH VISUALIZATION
+            # -------------------------------------------------
+            st.markdown("<br>", unsafe_allow_html=True)
+            st.markdown(
+                '<div class="section-title">Wallet Neighborhood Graph</div>',
+                unsafe_allow_html=True
+            )
+            st.markdown(
+                '<div class="section-subtitle">Interactive 2-hop topological network visualization of local transaction counterparties.</div>',
+                unsafe_allow_html=True
+            )
+
+            graph_url = f"{API_BASE_URL}/graph/{clean_id}?hops=2&max_nodes=40"
+            graph_data = None
+            graph_error_message = None
+
+            try:
+                g_res = requests.get(graph_url, timeout=10)
+                if g_res.status_code == 200:
+                    graph_data = g_res.json()
+                elif g_res.status_code == 404:
+                    error_detail = g_res.json().get("detail", f"Wallet ID '{clean_id}' not found in transaction graph.")
+                    graph_error_message = f"**Neighborhood Graph Unavailable (404):** {error_detail}"
+                elif g_res.status_code == 500:
+                    error_detail = g_res.json().get("detail", "Internal server error occurred while retrieving graph.")
+                    graph_error_message = f"**Backend Server Error (500):** {error_detail}"
+                else:
+                    graph_error_message = f"**Graph API Error ({g_res.status_code}):** {g_res.text}"
+            except requests.exceptions.ConnectionError:
+                graph_error_message = f"**Connection Error:** Unable to connect to `{API_BASE_URL}` for neighborhood graph."
+            except requests.exceptions.Timeout:
+                graph_error_message = f"**Request Timeout:** Neighborhood graph query to `{API_BASE_URL}` timed out."
+            except Exception as e:
+                graph_error_message = f"**Unexpected Graph Error:** {str(e)}"
+
+            if graph_error_message:
+                st.markdown(f'<div class="error-banner">{graph_error_message}</div>', unsafe_allow_html=True)
+            elif graph_data:
+                nodes = graph_data.get("nodes", [])
+                edges = graph_data.get("edges", [])
+
+                if not nodes:
+                    st.markdown(
+                        '<div class="detail-card"><div class="detail-label">TOPOLOGY</div><div class="detail-value">No connected nodes found in graph.</div></div>',
+                        unsafe_allow_html=True
+                    )
+                else:
+                    # Legend and short caption above the graph
+                    legend_html = """
+<div style="background-color: #FFFFFF; border: 1px solid #DED3C7; border-radius: 8px; padding: 12px 18px; margin-bottom: 8px; display: flex; flex-wrap: wrap; gap: 20px; align-items: center; font-size: 0.85rem; color: #3D2B1F;">
+    <span style="font-weight: 600; color: #7A6A5F; font-size: 0.75rem; letter-spacing: 0.8px;">NETWORK LEGEND:</span>
+    <span style="display: inline-flex; align-items: center; gap: 7px;">
+        <span style="display: inline-block; width: 12px; height: 12px; border-radius: 50%; background-color: #B91C1C;"></span>
+        <span>Illicit (#B91C1C)</span>
+    </span>
+    <span style="display: inline-flex; align-items: center; gap: 7px;">
+        <span style="display: inline-block; width: 12px; height: 12px; border-radius: 50%; background-color: #15803D;"></span>
+        <span>Licit (#15803D)</span>
+    </span>
+    <span style="display: inline-flex; align-items: center; gap: 7px;">
+        <span style="display: inline-block; width: 12px; height: 12px; border-radius: 50%; background-color: #9CA3AF;"></span>
+        <span>Unknown (#9CA3AF)</span>
+    </span>
+    <span style="display: inline-flex; align-items: center; gap: 7px;">
+        <span style="display: inline-block; width: 12px; height: 12px; border-radius: 50%; background-color: #2563EB;"></span>
+        <span>Known VASP (#2563EB)</span>
+    </span>
+    <span style="display: inline-flex; align-items: center; gap: 7px;">
+        <span style="display: inline-block; width: 15px; height: 15px; border-radius: 50%; background-color: #F8F4EE; border: 3px solid #B45309;"></span>
+        <span>Queried Target (Gold Border #B45309, Enlarged)</span>
+    </span>
+</div>
+<div style="font-size: 0.8rem; color: #7A6A5F; margin-bottom: 12px; margin-left: 2px;">
+    Nodes represent transaction counterparties within 2 hops (capped at 40 nodes). Drag nodes to reposition or zoom to inspect cluster density.
+</div>
+"""
+                    st.markdown(legend_html, unsafe_allow_html=True)
+
+                    # Build interactive PyVis Network
+                    net = Network(
+                        height="520px",
+                        width="100%",
+                        bgcolor="#FAF7F2",
+                        font_color="#2E251F",
+                        cdn_resources="remote"
+                    )
+
+                    pyvis_options = {
+                        "nodes": {
+                            "font": {
+                                "size": 12,
+                                "face": "system-ui, -apple-system, sans-serif",
+                                "color": "#2E251F"
+                            }
+                        },
+                        "edges": {
+                            "color": {
+                                "color": "#BFAF9E",
+                                "highlight": "#8B6B52",
+                                "hover": "#8B6B52"
+                            },
+                            "smooth": {
+                                "type": "continuous"
+                            },
+                            "width": 1.5
+                        },
+                        "physics": {
+                            "barnesHut": {
+                                "gravitationalConstant": -2200,
+                                "centralGravity": 0.25,
+                                "springLength": 95,
+                                "springConstant": 0.04,
+                                "damping": 0.09
+                            },
+                            "stabilization": {
+                                "iterations": 120
+                            }
+                        },
+                        "interaction": {
+                            "hover": True,
+                            "zoomView": True,
+                            "dragView": True,
+                            "navigationButtons": False
+                        }
+                    }
+                    net.set_options(json.dumps(pyvis_options))
+
+                    for n in nodes:
+                        nid = str(n.get("id"))
+                        is_target = bool(n.get("is_target", False))
+                        is_vasp = bool(n.get("is_vasp", False))
+                        label_type = str(n.get("label", "unknown")).lower()
+                        vasp_name = n.get("vasp_name")
+
+                        if is_vasp:
+                            base_color = "#2563EB"
+                        elif label_type == "illicit":
+                            base_color = "#B91C1C"
+                        elif label_type == "licit":
+                            base_color = "#15803D"
+                        else:
+                            base_color = "#9CA3AF"
+
+                        if is_vasp and vasp_name:
+                            display_label = f"{vasp_name}\n({nid[:7]}...)" if len(nid) > 8 else f"{vasp_name}\n{nid}"
+                            tooltip = f"Known VASP: {vasp_name}&#10;Wallet ID: {nid}&#10;Class: {label_type}"
+                        elif is_target:
+                            display_label = f"Target\n({nid[:7]}...)" if len(nid) > 8 else f"Target\n{nid}"
+                            tooltip = f"Target Wallet: {nid}&#10;Class: {label_type}"
+                        else:
+                            display_label = f"{nid[:7]}..." if len(nid) > 8 else nid
+                            tooltip = f"Wallet ID: {nid}&#10;Class: {label_type}"
+
+                        if is_target:
+                            node_size = 28
+                            border_width = 4
+                            color_cfg = {
+                                "background": base_color,
+                                "border": "#B45309",
+                                "highlight": {"background": base_color, "border": "#D97706"},
+                                "hover": {"background": base_color, "border": "#D97706"},
+                            }
+                        else:
+                            node_size = 17
+                            border_width = 1.5
+                            color_cfg = {
+                                "background": base_color,
+                                "border": base_color,
+                                "highlight": {"background": base_color, "border": "#3D2B1F"},
+                                "hover": {"background": base_color, "border": "#3D2B1F"},
+                            }
+
+                        net.add_node(
+                            nid,
+                            label=display_label,
+                            title=tooltip,
+                            size=node_size,
+                            borderWidth=border_width,
+                            borderWidthSelected=border_width + 2,
+                            color=color_cfg,
+                        )
+
+                    for e in edges:
+                        u = str(e.get("source") or e.get("from"))
+                        v = str(e.get("target") or e.get("to"))
+                        if u and v:
+                            net.add_edge(u, v)
+
+                    html_content = net.generate_html()
+                    html_content = html_content.replace(
+                        "border: 1px solid lightgray;",
+                        "border: 1px solid #DED3C7; border-radius: 8px;",
+                    )
+                    html_content = html_content.replace(
+                        "<body>",
+                        '<body style="margin: 0; padding: 0; background-color: transparent;">',
+                    )
+                    st.iframe(html_content, height=540)
